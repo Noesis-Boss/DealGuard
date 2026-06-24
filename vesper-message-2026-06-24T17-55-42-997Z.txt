@@ -1,0 +1,368 @@
+Vesper Message
+Time: 6/24/2026, 10:55:42 AM
+Depth: 7/10
+
+============================================================
+
+I checked the repo. Right now it’s basically an empty shell: `README.md` and `LICENSE`, no implementation code. So “build from zero” is exactly the right framing.
+
+Here’s how I’d do it: define a sharp MVP, scaffold the whole thing, and give you a codebase you can actually start running.
+
+## My take on the MVP
+
+“DealGuard” sounds strongest as a **deal monitoring and alerting platform**:
+
+- track products / listings / vendor pages
+- detect price changes
+- flag “good deals” based on thresholds
+- notify users
+- provide a dashboard with watchlists and history
+
+That’s a clean MVP with obvious expansion later.
+
+## MVP scope
+
+### Core features
+1. **User auth**
+ - sign up / sign in
+ - basic session or JWT auth
+
+2. **Watchlists**
+ - user adds a product URL or item manually
+ - optional target price
+ - optional store / category labels
+
+3. **Deal tracking**
+ - store current price
+ - keep price history
+ - mark item as “deal found” when current price <= target price or discount threshold met
+
+4. **Alerts**
+ - in-app alerts
+ - email-ready event model
+
+5. **Dashboard**
+ - list tracked items
+ - latest prices
+ - recent changes
+ - deal status
+
+6. **Admin / worker flow**
+ - background job fetches / updates prices
+ - basic parser abstraction for future site-specific integrations
+
+---
+
+## Best stack for building fast
+
+I’d go with this:
+
+### Backend
+- **Node.js**
+- **TypeScript**
+- **Express**
+- **Prisma ORM**
+- **PostgreSQL**
+- **BullMQ** for background jobs
+- **Redis** for queueing
+
+### Frontend
+- **Next.js**
+- **TypeScript**
+- **Tailwind CSS**
+- **React Query** or native fetch for API calls
+
+### Infra
+- Docker Compose for local dev
+- deploy frontend to Vercel
+- deploy backend/db/redis to Railway, Render, or Fly.io
+
+This stack is fast to scaffold, easy to maintain, and sane for an MVP.
+
+---
+
+## Proposed architecture
+
+```text
+dealguard/
+ apps/
+ web/ # Next.js frontend
+ api/ # Express backend
+ worker/ # background price-check worker
+ packages/
+ db/ # Prisma schema + shared DB client
+ shared/ # shared types / utils
+ docker-compose.yml
+ package.json
+ pnpm-workspace.yaml
+```
+
+---
+
+## Data model
+
+### User
+- id
+- email
+- passwordHash
+- createdAt
+
+### WatchItem
+- id
+- userId
+- title
+- url
+- store
+- targetPrice
+- currentPrice
+- currency
+- active
+- createdAt
+- updatedAt
+
+### PriceHistory
+- id
+- watchItemId
+- price
+- currency
+- checkedAt
+
+### Alert
+- id
+- userId
+- watchItemId
+- type
+- message
+- read
+- createdAt
+
+---
+
+## MVP API design
+
+### Auth
+- `POST /auth/register`
+- `POST /auth/login`
+- `GET /auth/me`
+
+### Watch items
+- `GET /watch-items`
+- `POST /watch-items`
+- `GET /watch-items/:id`
+- `PATCH /watch-items/:id`
+- `DELETE /watch-items/:id`
+
+### Alerts
+- `GET /alerts`
+- `PATCH /alerts/:id/read`
+
+### Worker/admin
+- `POST /jobs/check/:watchItemId`
+- `POST /jobs/check-all`
+
+---
+
+## What I can give you immediately
+
+Since the repo has no code, the right move is to scaffold the whole thing. Below is a solid zero-to-MVP starter.
+
+# 1) Monorepo root
+
+## `package.json`
+```json
+{
+ "name": "dealguard",
+ "private": true,
+ "version": "0.1.0",
+ "workspaces": [
+ "apps/*",
+ "packages/*"
+ ],
+ "scripts": {
+ "dev:web": "pnpm --filter web dev",
+ "dev:api": "pnpm --filter api dev",
+ "dev:worker": "pnpm --filter worker dev",
+ "dev": "concurrently \"pnpm dev:web\" \"pnpm dev:api\" \"pnpm dev:worker\"",
+ "db:generate": "pnpm --filter db prisma generate",
+ "db:migrate": "pnpm --filter db prisma migrate dev",
+ "db:studio": "pnpm --filter db prisma studio"
+ },
+ "devDependencies": {
+ "concurrently": "^8.2.2"
+ }
+}
+```
+
+## `pnpm-workspace.yaml`
+```yaml
+packages:
+ - "apps/*"
+ - "packages/*"
+```
+
+---
+
+# 2) Database package
+
+## `packages/db/package.json`
+```json
+{
+ "name": "@dealguard/db",
+ "version": "0.1.0",
+ "main": "index.ts",
+ "types": "index.ts",
+ "scripts": {
+ "prisma": "prisma",
+ "generate": "prisma generate",
+ "migrate": "prisma migrate dev"
+ },
+ "dependencies": {
+ "@prisma/client": "^5.16.1"
+ },
+ "devDependencies": {
+ "prisma": "^5.16.1",
+ "typescript": "^5.5.4"
+ }
+}
+```
+
+## `packages/db/prisma/schema.prisma`
+```prisma
+generator client {
+ provider = "prisma-client-js"
+}
+
+datasource db {
+ provider = "postgresql"
+ url = env("DATABASE_URL")
+}
+
+model User {
+ id String @id @default(cuid())
+ email String @unique
+ passwordHash String
+ createdAt DateTime @default(now())
+ watchItems WatchItem[]
+ alerts Alert[]
+}
+
+model WatchItem {
+ id String @id @default(cuid())
+ userId String
+ title String
+ url String
+ store String?
+ targetPrice Float?
+ currentPrice Float?
+ currency String @default("USD")
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+
+ user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+ priceHistory PriceHistory[]
+ alerts Alert[]
+}
+
+model PriceHistory {
+ id String @id @default(cuid())
+ watchItemId String
+ price Float
+ currency String @default("USD")
+ checkedAt DateTime @default(now())
+
+ watchItem WatchItem @relation(fields: [watchItemId], references: [id], onDelete: Cascade)
+}
+
+model Alert {
+ id String @id @default(cuid())
+ userId String
+ watchItemId String
+ type String
+ message String
+ read Boolean @default(false)
+ createdAt DateTime @default(now())
+
+ user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+ watchItem WatchItem @relation(fields: [watchItemId], references: [id], onDelete: Cascade)
+}
+```
+
+## `packages/db/index.ts`
+```ts
+import { PrismaClient } from "@prisma/client";
+
+const globalForPrisma = global as unknown as { prisma?: PrismaClient };
+
+export const prisma =
+ globalForPrisma.prisma ??
+ new PrismaClient({
+ log: ["query", "info", "warn", "error"],
+ });
+
+if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+```
+
+---
+
+# 3) Shared package
+
+## `packages/shared/package.json`
+```json
+{
+ "name": "@dealguard/shared",
+ "version": "0.1.0",
+ "main": "index.ts",
+ "types": "index.ts"
+}
+```
+
+## `packages/shared/index.ts`
+```ts
+export type CreateWatchItemDto = {
+ title: string;
+ url: string;
+ store?: string;
+ targetPrice?: number;
+};
+
+export type LoginDto = {
+ email: string;
+ password: string;
+};
+
+export type RegisterDto = {
+ email: string;
+ password: string;
+};
+```
+
+---
+
+# 4) API app
+
+## `apps/api/package.json`
+```json
+{
+ "name": "api",
+ "version": "0.1.0",
+ "scripts": {
+ "dev": "tsx watch src/index.ts"
+ },
+ "dependencies": {
+ "@dealguard/db": "workspace:*",
+ "@dealguard/shared": "workspace:*",
+ "bcryptjs": "^2.4.3",
+ "cors": "^2.8.5",
+ "dotenv": "^16.4.5",
+ "express": "^4.19.2",
+ "jsonwebtoken": "^9.0.2",
+ "zod": "^3.23.8"
+ },
+ "devDependencies": {
+ "@types/cors": "^2.8.17",
+ "@types/express": "^5.0.0",
+
+============================================================
+
+Exported from Veiled Prime by Vematrex
